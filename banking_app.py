@@ -1,16 +1,16 @@
 import streamlit as st
-import mysql.connector
-
-def get_con():
-    return mysql.connector.connect(
-        host="localhost",
-        user="root",
-        password="Root",
-        database="CoreBankingDB"
-    )
+import sqlite3
+import pandas as pd
 
 st.title("Core Banking System")
 menu = st.sidebar.selectbox("Menu", ["Customer Add", "Account Open", "Deposit", "Withdraw", "Transfer", "Balance Check"])
+
+conn = sqlite3.connect("banking.db", check_same_thread=False)
+c = conn.cursor()
+c.execute("CREATE TABLE IF NOT EXISTS customers (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, phone TEXT, email TEXT)")
+c.execute("CREATE TABLE IF NOT EXISTS accounts (acc_no INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER, balance REAL DEFAULT 0)")
+c.execute("CREATE TABLE IF NOT EXISTS transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, acc_no INTEGER, type TEXT, amount REAL)")
+conn.commit()
 
 if menu == "Customer Add":
     st.header("Customer Add")
@@ -18,81 +18,74 @@ if menu == "Customer Add":
     phone = st.text_input("Phone")
     email = st.text_input("Email")
     if st.button("Add"):
-        con = get_con()
-        cur = con.cursor()
-        cur.execute("INSERT INTO Customers (FullName, Phone, Email) VALUES (%s, %s, %s)", (name, phone, email))
-        con.commit()
-        st.success("Customer Added Succesfully")
-        con.close()
+        if name and phone:
+            c.execute("INSERT INTO customers (name, phone, email) VALUES (?,?,?)", (name, phone, email))
+            conn.commit()
+            st.success("Customer Added Successfully!")
+        else:
+            st.warning("Please enter Name and Phone")
 
-elif menu == "Account Open":
+if menu == "Account Open":
     st.header("Account Open")
-    cid = st.number_input("Customer ID", min_value=1)
-    atype = st.selectbox("Account Type", ["Savings", "Current"])
-    bal = st.number_input("First Deposit", min_value=0)
-    pin = st.text_input("PIN")
-    if st.button("Open Account"):
-        con = get_con()
-        cur = con.cursor()
-        cur.execute("INSERT INTO Accounts (CustomerID, AccountType, Balance, PIN) VALUES (%s, %s, %s, %s)", (cid, atype, bal, pin))
-        con.commit()
-        st.success("Account Opened Successfully")
-        con.close()
+    df = pd.read_sql("SELECT * FROM customers", conn)
+    if len(df) > 0:
+        cust = st.selectbox("Select Customer ID", df["id"].tolist())
+        if st.button("Create Account"):
+            c.execute("INSERT INTO accounts (customer_id, balance) VALUES (?,0)", (cust,))
+            conn.commit()
+            st.success("Account Created Successfully!")
+    else:
+        st.info("Please add customer first")
 
-elif menu == "Deposit":
+if menu == "Deposit":
     st.header("Deposit")
-    acc = st.number_input("Account No", min_value=1)
-    amt = st.number_input("Deposit Amount", min_value=1)
-    if st.button("Deposit"):
-        con = get_con()
-        cur = con.cursor()
-        cur.execute("UPDATE Accounts SET Balance = Balance + %s WHERE AccountNo = %s", (amt, acc))
-        con.commit()
-        st.success("Deposit Successful")
-        con.close()
+    df = pd.read_sql("SELECT * FROM accounts", conn)
+    if len(df) > 0:
+        acc = st.selectbox("Account No", df["acc_no"].tolist())
+        amt = st.number_input("Amount", min_value=0.0)
+        if st.button("Deposit"):
+            c.execute("UPDATE accounts SET balance = balance + ? WHERE acc_no=?", (amt, acc))
+            c.execute("INSERT INTO transactions (acc_no, type, amount) VALUES (?,?,?)", (acc, "Deposit", amt))
+            conn.commit()
+            st.success("Deposit Successful!")
+    else:
+        st.info("Please create account first")
 
-elif menu == "Withdraw":
+if menu == "Withdraw":
     st.header("Withdraw")
-    acc = st.number_input("Account No", min_value=1)
-    amt = st.number_input("Withdraw Amount", min_value=1)
-    if st.button("Withdraw"):
-        con = get_con()
-        cur = con.cursor()
-        cur.execute("SELECT Balance FROM Accounts WHERE AccountNo = %s", (acc,))
-        bal = cur.fetchone()[0]
-        if bal < amt:
-            st.error("Insuffcient Balance")
-        else:
-            cur.execute("UPDATE Accounts SET Balance = Balance - %s WHERE AccountNo = %s", (amt, acc))
-            con.commit()
-            st.success("Withdraw Successful")
-        con.close()
+    df = pd.read_sql("SELECT * FROM accounts", conn)
+    if len(df) > 0:
+        acc = st.selectbox("Account No", df["acc_no"].tolist())
+        amt = st.number_input("Amount", min_value=0.0)
+        if st.button("Withdraw"):
+            c.execute("UPDATE accounts SET balance = balance - ? WHERE acc_no=?", (amt, acc))
+            c.execute("INSERT INTO transactions (acc_no, type, amount) VALUES (?,?,?)", (acc, "Withdraw", amt))
+            conn.commit()
+            st.success("Withdraw Successful!")
+    else:
+        st.info("Please create account first")
 
-elif menu == "Transfer":
+if menu == "Transfer":
     st.header("Transfer")
-    from_acc = st.number_input("From Account No", min_value=1)
-    to_acc = st.number_input("To Account No", min_value=1)
-    amt = st.number_input("Transfer Account", min_value=1)
-    if st.button("Transfer"):
-        con = get_con()
-        cur = con.cursor()
-        cur.execute("UPDATE Accounts SET Balance = Balance - %s WHERE AccountNo = %s", (amt, from_acc))
-        cur.execute("UPDATE Accounts SET Balance = Balance + %s WHERE AccountNo = %s", (amt, to_acc))
-        con.commit()
-        st.success("Transfer Successful")
-        con.close()
+    df = pd.read_sql("SELECT * FROM accounts", conn)
+    if len(df) >= 2:
+        from_acc = st.selectbox("From Account", df["acc_no"].tolist())
+        to_acc = st.selectbox("To Account", df["acc_no"].tolist())
+        amt = st.number_input("Amount", min_value=0.0)
+        if st.button("Transfer"):
+            c.execute("UPDATE accounts SET balance = balance - ? WHERE acc_no=?", (amt, from_acc))
+            c.execute("UPDATE accounts SET balance = balance + ? WHERE acc_no=?", (amt, to_acc))
+            c.execute("INSERT INTO transactions (acc_no, type, amount) VALUES (?,?,?)", (from_acc, "Transfer Out", amt))
+            c.execute("INSERT INTO transactions (acc_no, type, amount) VALUES (?,?,?)", (to_acc, "Transfer In", amt))
+            conn.commit()
+            st.success("Transfer Successful!")
+    else:
+        st.info("Need 2 accounts for transfer")
 
-elif menu == "Balance Check":
+if menu == "Balance Check":
     st.header("Balance Check")
-    acc = st.number_input("Account No", min_value=1)
-    if st.button("Check"):
-        con = get_con()
-        cur = con.cursor()
-        cur.execute("SELECT c.FullName, a.Balance FROM Customers c JOIN Accounts a ON c.CustomerID = a.CustomerID WHERE a.AccountNo = %s", (acc,))
-        data = cur.fetchone()
-        if data:
-            st.write("Name:", data[0])
-            st.write("Balance:", data[1])
-        else:
-            st.error("Account Not Found")
-        con.close()
+    df = pd.read_sql("SELECT * FROM accounts", conn)
+    st.dataframe(df, use_container_width=True)
+    df2 = pd.read_sql("SELECT * FROM customers", conn)
+    st.subheader("Customers")
+    st.dataframe(df2, use_container_width=True)
